@@ -60,6 +60,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="isHandoverModule"
+              class="link"
+              type="button"
+              :data-testid="`handover-${row.id}`"
+              @click="openHandoverSlip(row)"
+            >
+              {{ meta.key === 'observation' ? '复核证据' : '撤疑交接联' }}
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -95,6 +104,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import {
   createEntry,
@@ -103,10 +113,13 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import { loadObservationHandovers, openHandover } from '@/api/handover'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
+const router = useRouter()
 const meta = moduleMeta(props.moduleKey)
+const isHandoverModule = computed(() => ['sample', 'observation'].includes(meta.key))
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
@@ -173,6 +186,32 @@ async function runAction(action: string, row: EntryRow) {
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+async function openHandoverSlip(row: EntryRow) {
+  errorMessage.value = ''
+  try {
+    let slipId: number | undefined
+    if (meta.key === 'observation') {
+      // 从存疑观测的复核确认入口进入，先按关联样本的交接联核验证据
+      const observationId = Number(row.id)
+      const result = await loadObservationHandovers(observationId)
+      slipId = result.items[0]?.id
+      if (!slipId) {
+        const opened = await openHandover({ observation_id: String(observationId) })
+        if (!opened.ok || !opened.entry) throw new Error(opened.message)
+        slipId = opened.entry.id
+      }
+    } else {
+      // 从样本送检记录办理撤疑交接；同一盒重复打开沿用原交接联
+      const opened = await openHandover({ sample_id: String(row.id) })
+      if (!opened.ok || !opened.entry) throw new Error(opened.message)
+      slipId = opened.entry.id
+    }
+    await router.push(`/handover/${slipId}`)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '交接联打开失败'
   }
 }
 
